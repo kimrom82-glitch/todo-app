@@ -16,7 +16,12 @@ try {
 }
 
 const PORT = Number(process.env.PORT) || 3000;
-const APP_URL = process.env.APP_URL || `http://localhost:${PORT}`;
+// Render 는 RENDER 와 RENDER_EXTERNAL_URL(공개 주소)을 자동으로 넣어 줍니다.
+// - Render 에서는 0.0.0.0(외부 접속 받기), 내 컴퓨터에서는 127.0.0.1(나만 접속). HOST 로 직접 정할 수도 있어요.
+// - 앱 주소는 APP_URL → Render 공개 주소 → localhost 순서로 정합니다.
+const ON_RENDER = Boolean(process.env.RENDER);
+const HOST = process.env.HOST || (ON_RENDER ? '0.0.0.0' : '127.0.0.1');
+const APP_URL = process.env.APP_URL || process.env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`;
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY;
 
@@ -73,7 +78,7 @@ function localToday() {
 }
 function toId(v, name = 'id') {
   const n = Number(v);
-  if (!Number.isInteger(n) || n <= 0) fail(`${name} 값이 올바르지 않아요.`);
+  if (!Number.isSafeInteger(n) || n <= 0) fail(`${name} 값이 올바르지 않아요.`);
   return n;
 }
 function toMin(v, name) {
@@ -115,9 +120,13 @@ function parseDue(v) {
   if (!isDate(v)) fail('마감일은 YYYY-MM-DD 형식이어야 해요.');
   return v;
 }
+// 한 번에 보낼 수 있는 개수 상한 (본문 100kb 안에서 수천 개를 한꺼번에 만드는 것 막기)
+const MAX_TAGS = 20;
+const MAX_BLOCKS = 50;
 function parseTagNames(v) {
   if (v === undefined) return undefined;
   if (!Array.isArray(v)) fail('tags 는 배열이어야 해요.');
+  if (v.length > MAX_TAGS) fail(`태그는 ${MAX_TAGS}개까지 붙일 수 있어요.`);
   const seen = new Set();
   const out = [];
   for (const raw of v) {
@@ -148,7 +157,12 @@ function readCookies(req) {
     const i = part.indexOf('=');
     if (i < 0) continue;
     const k = part.slice(0, i).trim();
-    if (k === COOKIE_AT || k === COOKIE_RT) out[k] = decodeURIComponent(part.slice(i + 1).trim());
+    if (k !== COOKIE_AT && k !== COOKIE_RT) continue;
+    try {
+      out[k] = decodeURIComponent(part.slice(i + 1).trim());
+    } catch {
+      /* 깨진 쿠키는 없는 것으로 봄 → 로그인 필요 */
+    }
   }
   return out;
 }
@@ -184,7 +198,10 @@ async function currentSession(req, res) {
 }
 
 // 다른 사이트에서 보낸 요청(CSRF) 막기: 데이터를 바꾸는 요청은 이 앱 주소에서 온 JSON 요청만 허용
-const ALLOWED_ORIGINS = new Set([new URL(APP_URL).origin, `http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`]);
+// 배포(https)에서는 앱 공개 주소만, 내 컴퓨터에서는 localhost·127.0.0.1 도 허용
+const ALLOWED_ORIGINS = new Set(
+  SECURE ? [new URL(APP_URL).origin] : [new URL(APP_URL).origin, `http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`]
+);
 function sameOrigin(req, res, next) {
   if (req.method === 'GET' || req.method === 'HEAD') return next();
   const origin = req.get('origin');
@@ -222,6 +239,29 @@ function readCredentials(body) {
 }
 
 const app = express();
+app.disable('x-powered-by'); // 어떤 서버 프로그램인지 알리지 않음
+
+// 보안 헤더: 다른 사이트의 iframe 에 넣지 못하게(클릭재킹), 이 앱 주소의 파일만 불러오게(CSP)
+const CSP = [
+  "default-src 'self'",
+  "img-src 'self' data:", // 검색창 돋보기 아이콘(data: SVG)
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+app.use((req, res, next) => {
+  res.set({
+    'Content-Security-Policy': CSP,
+    'X-Frame-Options': 'DENY',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'same-origin',
+    'Cross-Origin-Opener-Policy': 'same-origin',
+  });
+  if (SECURE) res.set('Strict-Transport-Security', 'max-age=15552000');
+  next();
+});
+
 app.use(express.json({ limit: '100kb' }));
 app.use('/api', sameOrigin);
 
@@ -383,6 +423,7 @@ async function loadTemplate(db, id) {
 }
 function blockRows(templateId, blocks) {
   if (!Array.isArray(blocks)) fail('blocks 는 배열이어야 해요.');
+  if (blocks.length > MAX_BLOCKS) fail(`블록은 ${MAX_BLOCKS}개까지 만들 수 있어요.`);
   const rows = [];
   for (const b of blocks) {
     const title = text(b?.title, 100);
@@ -588,7 +629,7 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: '서버 오류가 났어요.' });
 });
 
-app.listen(PORT, '127.0.0.1', () => {
+app.listen(PORT, HOST, () => {
   console.log(`ToDo 앱: ${APP_URL}`);
   console.log(`저장소: Supabase (${new URL(SUPABASE_URL).host}) · publishable 키 + 사용자 토큰 → RLS 적용`);
 });
