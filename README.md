@@ -75,15 +75,3 @@
    ```powershell
    npm start
    ```
-
-## Render 배포 (무료 Web Service 1개)
-
-화면 파일(`public/`)도 같은 Express 서버가 보내므로 서비스 하나면 됩니다.
-
-- Build Command: `npm ci --omit=dev`
-- Start Command: `npm start`
-- 환경변수: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`
-  - `PORT`, `APP_URL`, `HOST`는 넣지 않습니다. Render가 `PORT`와 공개 주소(`RENDER_EXTERNAL_URL`)를 넣어 주고, 서버는 Render에서 자동으로 `0.0.0.0`에서 요청을 받습니다.
-  - 직접 연결한 도메인을 쓸 때만 `APP_URL=https://내-도메인`을 넣습니다.
-- 배포 뒤 Supabase 대시보드 → Authentication → URL Configuration의 **Site URL**을 Render 공개 주소로 바꿉니다. (가입 확인 메일 링크가 이 주소로 갑니다)
-- 무료 서비스는 15분 동안 요청이 없으면 잠들어서, 다음 첫 접속이 30초~1분쯤 걸릴 수 있습니다.
